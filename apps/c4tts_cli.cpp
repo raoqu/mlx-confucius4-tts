@@ -39,7 +39,8 @@ namespace mx = mlx::core;
 
 namespace {
 constexpr const char* kVersion = "c4tts 0.1.0";
-constexpr const char* kDefaultModelUrl = "https://huggingface.co/raoqu/mlx-confucius4-tts";
+constexpr const char* kDefaultHuggingFaceModelUrl = "https://huggingface.co/raoqu/mlx-c4tts";
+constexpr const char* kDefaultModelScopeModelUrl = "https://modelscope.cn/models/iwannaido/mlx-c4tts";
 
 void usage() {
   std::cout
@@ -131,7 +132,8 @@ void ensure_model_weights(const std::string& weights) {
   }
 
   std::vector<std::string> urls =
-      configured_urls.empty() ? std::vector<std::string>{kDefaultModelUrl}
+      configured_urls.empty() ? std::vector<std::string>{kDefaultHuggingFaceModelUrl,
+                                                          kDefaultModelScopeModelUrl}
                               : split_model_urls(configured_urls);
   if (urls.empty() || urls.size() > 2) {
     throw std::runtime_error("C4TTS_MODEL_URLS must contain one or two HuggingFace/ModelScope URLs");
