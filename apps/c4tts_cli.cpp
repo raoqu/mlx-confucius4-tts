@@ -11,16 +11,19 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "c4tts/getmodel.h"
 #include "c4tts/npy.h"
 
 #include "c4tts/lang_tokens.h"
@@ -36,6 +39,16 @@ namespace mx = mlx::core;
 
 namespace {
 constexpr const char* kVersion = "c4tts 0.1.0";
+constexpr const char* kDefaultModelUrl = "https://huggingface.co/raoqu/mlx-confucius4-tts";
+
+void usage() {
+  std::cout
+      << "usage:\n"
+      << "  c4tts_cli synth [--weights DIR] --prompt ref.wav (--text TEXT | --tokens ids.txt) --out out.wav\n"
+      << "  c4tts_cli serve|--server|--web [--weights DIR] [--host HOST] [--port PORT]\n"
+      << "  c4tts_cli pack [--weights DIR] [--prune]\n"
+      << "  c4tts_cli --version\n";
+}
 
 int smoke_test() {
   auto a = mx::array({1.0f, 2.0f, 3.0f});
@@ -61,6 +74,75 @@ bool has_flag(int argc, char** argv, const std::string& key) {
   for (int i = 1; i < argc; ++i)
     if (key == argv[i]) return true;
   return false;
+}
+
+std::vector<std::string> split_model_urls(const std::string& value) {
+  std::vector<std::string> urls;
+  std::string current;
+  auto flush = [&]() {
+    if (!current.empty()) {
+      urls.push_back(current);
+      current.clear();
+    }
+  };
+  for (char ch : value) {
+    if (ch == ',' || ch == ';' || std::isspace(static_cast<unsigned char>(ch))) {
+      flush();
+    } else {
+      current.push_back(ch);
+    }
+  }
+  flush();
+  return urls;
+}
+
+bool model_files_present(const std::filesystem::path& weights) {
+  static const char* kRequired[] = {
+      "audio.safetensors",
+      "bigvgan.safetensors",
+      "campplus.safetensors",
+      "s2a.safetensors",
+      "t2s.safetensors",
+      "w2vbert.safetensors",
+      "tokenizer/vocab.tsv",
+  };
+  std::error_code ec;
+  for (const char* rel : kRequired) {
+    const auto path = weights / rel;
+    if (!std::filesystem::is_regular_file(path, ec) || ec ||
+        std::filesystem::file_size(path, ec) == 0 || ec) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void ensure_model_weights(const std::string& weights) {
+  namespace fs = std::filesystem;
+  const fs::path target(weights);
+  if (model_files_present(target)) {
+    return;
+  }
+
+  std::string configured_urls;
+  if (const char* v = std::getenv("C4TTS_MODEL_URLS")) configured_urls = v;
+  if (configured_urls.empty()) {
+    if (const char* v = std::getenv("C4TTS_MODEL_URL")) configured_urls = v;
+  }
+
+  std::vector<std::string> urls =
+      configured_urls.empty() ? std::vector<std::string>{kDefaultModelUrl}
+                              : split_model_urls(configured_urls);
+  if (urls.empty() || urls.size() > 2) {
+    throw std::runtime_error("C4TTS_MODEL_URLS must contain one or two HuggingFace/ModelScope URLs");
+  }
+
+  std::cerr << "c4tts: model files missing under " << target
+            << "; downloading runtime bundle...\n";
+  DownloadModel(urls, target, /*force_update=*/false);
+  if (!model_files_present(target)) {
+    throw std::runtime_error("downloaded model bundle is incomplete under " + target.string());
+  }
 }
 
 // Directory holding the executable (resolved via the Mach-O image path), or
@@ -115,6 +197,13 @@ int synth(int argc, char** argv) {
     std::cerr << "usage: c4tts_cli synth --weights DIR --prompt ref.wav "
                  "(--text \"...\" | --tokens ids.txt) --out out.wav\n";
     return 2;
+  }
+
+  try {
+    ensure_model_weights(weights);
+  } catch (const std::exception& ex) {
+    std::cerr << "c4tts: " << ex.what() << "\n";
+    return 1;
   }
 
   const std::string lang = arg(argc, argv, "--lang", "zh");
@@ -292,6 +381,13 @@ int serve(int argc, char** argv) {
   const bool web_enabled = has_flag(argc, argv, "--web");
   const bool verbose = has_flag(argc, argv, "--verbose") || has_flag(argc, argv, "-V");
 
+  try {
+    ensure_model_weights(weights);
+  } catch (const std::exception& ex) {
+    std::cerr << "c4tts: " << ex.what() << "\n";
+    return 1;
+  }
+
   return c4::server::run_server(host, port, weights, voice_store, queue_size,
                                 lru_capacity, web_enabled, web_key, lang, verbose);
 }
@@ -305,6 +401,10 @@ int main(int argc, char** argv) {
   // (not via main), so they keep the faithful fp32 default.
   if (!std::getenv("C4TTS_QUANT")) ::setenv("C4TTS_QUANT", "8", /*overwrite=*/0);
 
+  if (has_flag(argc, argv, "--help") || has_flag(argc, argv, "-h")) {
+    usage();
+    return 0;
+  }
   if (argc >= 2 && std::strcmp(argv[1], "synth") == 0) return synth(argc, argv);
   if (argc >= 2 && std::strcmp(argv[1], "pack") == 0) return pack(argc, argv);
   // Server mode: `serve` subcommand, or --web/--server anywhere in the args.

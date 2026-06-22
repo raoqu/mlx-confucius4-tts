@@ -4,7 +4,7 @@
 #   ./start.sh [PROMPT_WAV] [TEXT] [OUT_WAV] [-- extra c4tts_cli flags...]
 #
 # Defaults: prompt=./output.wav, a bilingual sample text, out=./c4tts_out.wav.
-# Auto-builds the binary and prepares the model weights on first run.
+# Auto-builds the binary; c4tts_cli downloads missing runtime model files.
 #
 # Examples:
 #   ./start.sh
@@ -31,12 +31,6 @@ done
 if [[ ! -x "$CLI" ]]; then
   echo ">> binary missing; building"
   "$SCRIPT_DIR/build.sh"
-fi
-
-# Prepare weights if needed.
-if [[ ! -f "$W/t2s/semantic_head.weight.npy" || ! -f "$W/tokenizer/vocab.tsv" ]]; then
-  echo ">> weights missing; preparing model files"
-  "$SCRIPT_DIR/prepare.sh"
 fi
 
 if [[ ! -f "$PROMPT" ]]; then

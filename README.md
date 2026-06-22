@@ -56,13 +56,19 @@ Convenience scripts at the repository root wrap the whole flow:
 
 ```bash
 ./build.sh      # compile (Release) -> build/c4tts_cli
-./prepare.sh    # export ALL runtime model files into bin/
+./prepare.sh    # optional: export/repack runtime model files into bin/
 ./start.sh      # text -> speech end to end (auto-builds + prepares on first run)
 ./clean.sh      # remove build/  (./clean.sh --all also drops bin/ + golden/)
 ```
 
-`prepare.sh` downloads the checkpoints to the HuggingFace cache and exports them
-to `bin/` (w2vbert, campplus, s2a, bigvgan, t2s, audio, tokenizer).
+At startup, `c4tts_cli synth` and the server check `bin/` for the runtime model
+bundle and download it with the built-in downloader if required. Set
+`C4TTS_MODEL_URLS` to one or two HuggingFace/ModelScope repository URLs to
+override the default model source. `--help` never triggers a download.
+
+`prepare.sh` is still available for regenerating the bundle locally: it downloads
+the original checkpoints to the HuggingFace cache and exports them to `bin/`
+(w2vbert, campplus, s2a, bigvgan, t2s, audio, tokenizer).
 The 2.6 GB T2S checkpoint may instead be placed at
 `./downloads/t2s_model.safetensors` or `~/Downloads/t2s_model.safetensors`.
 

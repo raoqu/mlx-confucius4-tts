@@ -100,13 +100,15 @@ else()
   message(STATUS "c4tts: MLX_INCLUDE_DIRS=${MLX_INCLUDE_DIRS}")
 endif()
 
+find_package(CURL REQUIRED)
+
 # ---------------------------------------------------------------------------
 # Core library (grows over the phases in docs/PLAN.md).
 # ---------------------------------------------------------------------------
 file(GLOB_RECURSE C4TTS_CORE_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 add_library(c4tts_core STATIC ${C4TTS_CORE_SRC})
 target_include_directories(c4tts_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(c4tts_core PUBLIC mlx)
+target_link_libraries(c4tts_core PUBLIC mlx CURL::libcurl)
 
 # ---------------------------------------------------------------------------
 # SQLite — backs the web server's voice store (voices.sqlite). Ships with the
