@@ -11,15 +11,19 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -45,8 +49,8 @@ constexpr const char* kDefaultModelScopeModelUrl = "https://modelscope.cn/models
 void usage() {
   std::cout
       << "usage:\n"
-      << "  c4tts_cli synth [--weights DIR] --prompt ref.wav (--text TEXT | --tokens ids.txt) --out out.wav\n"
-      << "  c4tts_cli serve|--server|--web [--weights DIR] [--host HOST] [--port PORT]\n"
+      << "  c4tts_cli synth [--weights DIR] [--delay HH:MM:SS] --prompt ref.wav (--text TEXT | --tokens ids.txt) --out out.wav\n"
+      << "  c4tts_cli serve|--server|--web [--weights DIR] [--delay HH:MM:SS] [--host HOST] [--port PORT]\n"
       << "  c4tts_cli pack [--weights DIR] [--prune]\n"
       << "  c4tts_cli --version\n";
 }
@@ -66,8 +70,12 @@ int smoke_test() {
 
 std::string arg(int argc, char** argv, const std::string& key,
                 const std::string& dflt = "") {
-  for (int i = 1; i < argc - 1; ++i)
-    if (key == argv[i]) return argv[i + 1];
+  const std::string prefix = key + "=";
+  for (int i = 1; i < argc; ++i) {
+    if (key == argv[i] && i + 1 < argc) return argv[i + 1];
+    const std::string value = argv[i];
+    if (value.rfind(prefix, 0) == 0) return value.substr(prefix.size());
+  }
   return dflt;
 }
 
@@ -97,6 +105,64 @@ std::vector<std::string> split_model_urls(const std::string& value) {
   return urls;
 }
 
+long long parse_delay_seconds(const std::string& value) {
+  if (value.empty()) {
+    return 0;
+  }
+
+  std::vector<std::string> parts;
+  std::string current;
+  for (char ch : value) {
+    if (ch == ':') {
+      parts.push_back(current);
+      current.clear();
+    } else {
+      current.push_back(ch);
+    }
+  }
+  parts.push_back(current);
+
+  auto parse_part = [&](const std::string& part, const char* label) -> long long {
+    if (part.empty() || !std::all_of(part.begin(), part.end(), [](unsigned char c) {
+          return std::isdigit(c) != 0;
+        })) {
+      throw std::runtime_error(std::string("--delay has invalid ") + label + " field: " + value);
+    }
+    return std::stoll(part);
+  };
+
+  if (parts.size() != 3) {
+    throw std::runtime_error("--delay must use HH:MM:SS, for example 00:05:00");
+  }
+  const long long hours = parse_part(parts[0], "hour");
+  const long long minutes = parse_part(parts[1], "minute");
+  const long long seconds = parse_part(parts[2], "second");
+  if (minutes > 59 || seconds > 59) {
+    throw std::runtime_error("--delay minutes and seconds must be in 00..59");
+  }
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+std::string format_delay(long long seconds) {
+  const long long hours = seconds / 3600;
+  const long long minutes = (seconds % 3600) / 60;
+  const long long secs = seconds % 60;
+  std::ostringstream out;
+  out << std::setfill('0') << std::setw(2) << hours << ":" << std::setw(2) << minutes
+      << ":" << std::setw(2) << secs;
+  return out.str();
+}
+
+void wait_before_download(long long delay_seconds) {
+  for (long long remaining = delay_seconds; remaining > 0; --remaining) {
+    std::cerr << "\rc4tts: download starts in " << format_delay(remaining) << std::flush;
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+  if (delay_seconds > 0) {
+    std::cerr << "\rc4tts: download starts now        \n";
+  }
+}
+
 bool model_files_present(const std::filesystem::path& weights) {
   static const char* kRequired[] = {
       "audio.safetensors",
@@ -118,7 +184,7 @@ bool model_files_present(const std::filesystem::path& weights) {
   return true;
 }
 
-void ensure_model_weights(const std::string& weights) {
+void ensure_model_weights(const std::string& weights, long long delay_seconds) {
   namespace fs = std::filesystem;
   const fs::path target(weights);
   if (model_files_present(target)) {
@@ -141,6 +207,7 @@ void ensure_model_weights(const std::string& weights) {
 
   std::cerr << "c4tts: model files missing under " << target
             << "; downloading runtime bundle...\n";
+  wait_before_download(delay_seconds);
   DownloadModel(urls, target, /*force_update=*/false);
   if (!model_files_present(target)) {
     throw std::runtime_error("downloaded model bundle is incomplete under " + target.string());
@@ -201,8 +268,16 @@ int synth(int argc, char** argv) {
     return 2;
   }
 
+  long long download_delay = 0;
   try {
-    ensure_model_weights(weights);
+    download_delay = parse_delay_seconds(arg(argc, argv, "--delay"));
+  } catch (const std::exception& ex) {
+    std::cerr << "c4tts: " << ex.what() << "\n";
+    return 2;
+  }
+
+  try {
+    ensure_model_weights(weights, download_delay);
   } catch (const std::exception& ex) {
     std::cerr << "c4tts: " << ex.what() << "\n";
     return 1;
@@ -383,8 +458,16 @@ int serve(int argc, char** argv) {
   const bool web_enabled = has_flag(argc, argv, "--web");
   const bool verbose = has_flag(argc, argv, "--verbose") || has_flag(argc, argv, "-V");
 
+  long long download_delay = 0;
   try {
-    ensure_model_weights(weights);
+    download_delay = parse_delay_seconds(arg(argc, argv, "--delay"));
+  } catch (const std::exception& ex) {
+    std::cerr << "c4tts: " << ex.what() << "\n";
+    return 2;
+  }
+
+  try {
+    ensure_model_weights(weights, download_delay);
   } catch (const std::exception& ex) {
     std::cerr << "c4tts: " << ex.what() << "\n";
     return 1;
