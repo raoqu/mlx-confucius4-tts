@@ -57,15 +57,14 @@ Convenience scripts at the repository root wrap the whole flow:
 ```bash
 ./build.sh      # compile (Release) -> build/c4tts_cli
 ./prepare.sh    # optional: export/repack runtime model files into bin/
-./start.sh      # text -> speech end to end (auto-builds; CLI downloads model if needed)
+./start.sh      # text -> speech end to end (auto-builds + prepares on first run)
 ./clean.sh      # remove build/  (./clean.sh --all also drops bin/ + golden/)
 ```
 
 At startup, `c4tts_cli synth` and the server check `bin/` for the runtime model
 bundle and download it with the built-in downloader if required. Set
 `C4TTS_MODEL_URLS` to one or two HuggingFace/ModelScope repository URLs to
-override the default model source. Add `--delay HH:MM:SS` to wait with a
-countdown before the download begins. `--help` never triggers a download.
+override the default model source. `--help` never triggers a download.
 
 `prepare.sh` is still available for regenerating the bundle locally: it downloads
 the original checkpoints to the HuggingFace cache and exports them to `bin/`
